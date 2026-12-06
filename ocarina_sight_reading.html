@@ -1,0 +1,86 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ocarina Sight Reading</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:520px;margin:0 auto;padding:16px;text-align:center;background:#fff;color:#111}
+svg{width:100%;height:auto}button{font:inherit;padding:10px 16px;margin:4px;border:1px solid #999;border-radius:8px;background:#f4f4f4;color:#111}
+button.on{background:#222;color:#fff}#msg{min-height:3em;font-size:1.2em}.good{color:#087a2e}.bad{color:#b3261e}
+</style></head><body>
+<h2>Ocarina Sight Reading</h2>
+<svg id="staff" viewBox="0 0 300 170"></svg>
+<div id="msg">Press Start, then play the note.</div>
+<svg id="oc" viewBox="0 0 160 75" style="max-width:380px"></svg>
+<div><button id="start">Start microphone</button><button id="skip">Skip</button><button id="self">I played it</button></div>
+<p><label><input type="checkbox" id="show" checked> Show fingering</label> &nbsp; <label><input type="checkbox" id="name"> Show note name</label></p>
+<p><label>Tuning tolerance <select id="tol"><option value="35">strict</option><option value="50" selected>normal</option></select></label></p>
+<div id="score"></div>
+<h3>Notes in play</h3><div><button id="add">Add next note</button></div><div id="picks"></div>
+<script>
+const NOTES=['A4','B4','C5','D5','E5','F5','G5','A5','B5','C6','D6','E6','F6'];
+const MIDI={A4:69,B4:71,C5:72,D5:74,E5:76,F5:77,G5:79,A5:81,B5:83,C6:84,D6:86,E6:88,F6:89};
+const ADD=['E5','A4','F5','G5','A5','B5','C6','D6','E6','F6'];
+const ORDER=['RS','LS','RP','RR','RM','RI','LR','LM','LI','LT','RT','LP'];
+const POS={LP:[12,23,5],LR:[28,14,6.5],LM:[45,10,6.5],LI:[62,16,6.5],RI:[94,16,6.5],RM:[111,10,6.5],RR:[128,14,6.5],RP:[144,23,5],LS:[45,24,3],RS:[111,24,3],LT:[54,60,7],RT:[102,60,7]};
+const $=id=>document.getElementById(id);
+let active=['B4','C5','D5'];
+try{const s=JSON.parse(localStorage.ocNotes);if(Array.isArray(s)&&s.length>1&&s.every(n=>NOTES.includes(n)))active=s}catch(e){}
+let cur,right=0,streak=0,held=null,since=0,waitQuiet=false;
+const isOpen=(n,h)=>n==='B4'?h==='LS':ORDER.indexOf(h)<NOTES.indexOf(n);
+function draw(){
+ let s='';for(let i=0;i<5;i++)s+=`<line x1="30" x2="270" y1="${70+i*14}" y2="${70+i*14}" stroke="currentColor"/>`;
+ s+='<text x="38" y="128" font-size="76" font-family="serif">&#x1D11E;</text>';
+ const step='CDEFGAB'.indexOf(cur[0])+7*+cur[1]-30,y=126-step*7;
+ for(let k=10;k<=step;k+=2)s+=`<line x1="156" x2="192" y1="${126-k*7}" y2="${126-k*7}" stroke="currentColor"/>`;
+ s+=`<ellipse cx="174" cy="${y}" rx="9" ry="6.5" transform="rotate(-20 174 ${y})"/>`;
+ const up=step<4,x=up?182.5:165.5;s+=`<line x1="${x}" x2="${x}" y1="${y}" y2="${y+(up?-44:44)}" stroke="currentColor" stroke-width="1.6"/>`;
+ if($('name').checked)s+=`<text x="230" y="30" font-size="22">${cur}</text>`;
+ $('staff').innerHTML=s;
+ $('oc').innerHTML=$('show').checked?Object.entries(POS).map(([h,[x,y,r]])=>`<circle cx="${x}" cy="${y}" r="${r}" stroke="#111" fill="${isOpen(cur,h)?'#fff':'#111'}"/>`).join(''):'';
+}
+function next(){const pool=active.filter(n=>n!==cur);cur=pool[Math.random()*pool.length|0];held=null;draw()}
+function say(t,c){$('msg').textContent=t;$('msg').className=c||''}
+function correct(){right++;streak++;say('Correct: '+cur+'. Tongue the next note.','good');$('score').textContent=`Correct: ${right} · Streak: ${streak}`;waitQuiet=!!ctx;next()}
+function picks(){
+ $('picks').innerHTML='';
+ NOTES.forEach(n=>{const b=document.createElement('button');b.textContent=n;b.className=active.includes(n)?'on':'';
+  b.onclick=()=>{if(active.includes(n)){if(active.length<3)return;active=active.filter(a=>a!==n)}else active.push(n);save();if(!active.includes(cur))next()};$('picks').appendChild(b)});
+}
+function save(){try{localStorage.ocNotes=JSON.stringify(active)}catch(e){}picks()}
+// McLeod-style pitch detection
+function pitch(b,rate){
+ let rms=0;for(const v of b)rms+=v*v;if(Math.sqrt(rms/b.length)<0.01)return 0;
+ const min=Math.floor(rate/1600),max=Math.ceil(rate/380),W=b.length-max-1,d=[];
+ const nsdf=t=>{let a=0,m=0;for(let i=0;i<W;i++){a+=b[i]*b[i+t];m+=b[i]*b[i]+b[i+t]*b[i+t]}return 2*a/m};
+ for(let t=0;t<=max+1;t++)d[t]=nsdf(t);
+ let t=1;while(t<max&&d[t]>0)t++;
+ const peaks=[];for(;t<=max;t++)if(t>=min&&d[t]>d[t-1]&&d[t]>=d[t+1])peaks.push(t);
+ const best=Math.max(...peaks.map(p=>d[p]));if(!(best>0.8))return 0;
+ const p=peaks.find(p=>d[p]>0.9*best),a=d[p-1],c=d[p+1],den=a-2*d[p]+c;
+ return rate/(p+(den?0.5*(a-c)/den:0));
+}
+let ctx,an,buf;
+function loop(){
+ an.getFloatTimeDomainData(buf);const f=pitch(buf,ctx.sampleRate),now=performance.now();
+ if(!f){held=null;waitQuiet=false}
+ else if(!waitQuiet){
+  const m=69+12*Math.log2(f/440),near=Math.round(m);
+  if(near!==held){held=near;since=now}
+  else if(now-since>300){
+   const off=(m-MIDI[cur])*100;
+   if(Math.abs(off)<=+$('tol').value)correct();
+   else{const nm=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][near%12]+(Math.floor(near/12)-1);
+    say(Math.abs(off)<100?`Close: a bit ${off>0?'sharp':'flat'}`:`Heard ${nm}, too ${off>0?'high':'low'}`,'bad');
+    if(since!==loop.missed){streak=0;loop.missed=since}}
+  }
+ }
+ setTimeout(loop,40);
+}
+$('start').onclick=async()=>{
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  ctx=new AudioContext();await ctx.resume();an=ctx.createAnalyser();an.fftSize=2048;ctx.createMediaStreamSource(st).connect(an);buf=new Float32Array(2048);
+  $('start').disabled=true;say('Listening. Play the note.');loop();
+ }catch(e){say('No microphone access here. Open this file in Chrome or Firefox on a computer, or use "I played it".','bad')}
+};
+$('skip').onclick=()=>{streak=0;next()};$('self').onclick=()=>{correct();waitQuiet=!!ctx};
+$('add').onclick=()=>{const n=ADD.find(n=>!active.includes(n));if(n){active.push(n);save()}};
+$('show').onchange=$('name').onchange=draw;
+picks();next();
+</script></body></html>
